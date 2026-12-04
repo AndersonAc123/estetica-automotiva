@@ -2,7 +2,29 @@ import { useEffect, useState } from 'react';
 import './App.css';
 
 const API_URL = 'http://localhost:8085/api';
-const NOME_ESTABELECIMENTO = 'AutoShine Estética Automotiva';
+const NOME_ESTABELECIMENTO = 'IGUEX ESTETICA AUTOMOTIVA';
+
+// Aplica máscara dd/mm/aaaa hh:mm enquanto o usuário digita
+function aplicarMascaraDataHora(valor) {
+  const numeros = valor.replace(/\D/g, '').slice(0, 12);
+  let formatado = numeros;
+  if (numeros.length > 2) formatado = `${numeros.slice(0, 2)}/${numeros.slice(2)}`;
+  if (numeros.length > 4) formatado = `${numeros.slice(0, 2)}/${numeros.slice(2, 4)}/${numeros.slice(4)}`;
+  if (numeros.length > 8) formatado = `${numeros.slice(0, 2)}/${numeros.slice(2, 4)}/${numeros.slice(4, 8)} ${numeros.slice(8)}`;
+  if (numeros.length > 10) formatado = `${numeros.slice(0, 2)}/${numeros.slice(2, 4)}/${numeros.slice(4, 8)} ${numeros.slice(8, 10)}:${numeros.slice(10)}`;
+  return formatado;
+}
+
+// Converte "dd/mm/aaaa hh:mm" para "aaaa-mm-ddThh:mm:00" (formato LocalDateTime do Java)
+function converterParaIso(dataHoraBr) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})$/.exec(dataHoraBr.trim());
+  if (!match) return null;
+  const [, dia, mes, ano, hora, minuto] = match;
+  if (Number(mes) < 1 || Number(mes) > 12 || Number(dia) < 1 || Number(dia) > 31 || Number(hora) > 23 || Number(minuto) > 59) {
+    return null;
+  }
+  return `${ano}-${mes}-${dia}T${hora}:${minuto}:00`;
+}
 
 export default function App() {
   const [logado, setLogado] = useState(() => localStorage.getItem('estetica_logado') === 'true');
@@ -15,6 +37,7 @@ export default function App() {
   const [agendamentos, setAgendamentos] = useState([]);
   const [erro, setErro] = useState('');
   const [servicoParaExcluir, setServicoParaExcluir] = useState(null);
+  const [buscaHistorico, setBuscaHistorico] = useState('');
 
   const [novoServico, setNovoServico] = useState({
     nome: '',
@@ -59,7 +82,7 @@ export default function App() {
       setLogado(true);
       setErroLogin('');
     } else {
-      setErroLogin('Usuário ou senha inválidos. (Padrão: admin / 1234)');
+      setErroLogin('Usuário ou senha inválidos.');
     }
   }
 
@@ -101,11 +124,19 @@ export default function App() {
   async function criarAgendamento(e) {
     e.preventDefault();
     setErro('');
+
+    const dataHoraIso = converterParaIso(novoAgendamento.dataHora);
+    if (!dataHoraIso) {
+      setErro('Data e hora inválidas. Digite no formato dd/mm/aaaa hh:mm (ex: 05/12/2026 14:30).');
+      return;
+    }
+
     const res = await fetch(`${API_URL}/agendamentos`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ...novoAgendamento,
+        dataHora: dataHoraIso,
         servicoId: Number(novoAgendamento.servicoId),
       }),
     });
@@ -137,14 +168,27 @@ export default function App() {
     carregarDados();
   }
 
-  // Separação entre fila ativa e histórico
   const agendamentosAtivos = agendamentos.filter(
     (a) => a.status === 'AGENDADO' || a.status === 'EM_ANDAMENTO'
   );
   const agendamentosHistorico = agendamentos.filter(
     (a) => a.status === 'CONCLUIDO' || a.status === 'CANCELADO'
   );
-  const totalFaturado = agendamentosHistorico
+
+  const termo = buscaHistorico.trim().toLowerCase();
+  const historicoFiltrado = agendamentosHistorico.filter((a) => {
+    if (!termo) return true;
+    return (
+      (a.clienteNome || '').toLowerCase().includes(termo) ||
+      (a.clienteTelefone || '').toLowerCase().includes(termo) ||
+      (a.veiculoPlaca || '').toLowerCase().includes(termo) ||
+      (a.veiculoModelo || '').toLowerCase().includes(termo) ||
+      (a.servicoNome || '').toLowerCase().includes(termo) ||
+      (a.status || '').toLowerCase().includes(termo)
+    );
+  });
+
+  const totalFaturado = historicoFiltrado
     .filter((a) => a.status === 'CONCLUIDO')
     .reduce((soma, a) => soma + Number(a.valorCobrado || 0), 0);
 
@@ -156,18 +200,18 @@ export default function App() {
           <p className="muted">Acesse o painel de gestão</p>
           {erroLogin && <div className="erro">{erroLogin}</div>}
           <input
-            placeholder="Usuário (admin)"
-            value={usuario}
-            onChange={(e) => setUsuario(e.target.value)}
-            required
-          />
-          <input
-            type="password"
-            placeholder="Senha (1234)"
-            value={senha}
-            onChange={(e) => setSenha(e.target.value)}
-            required
-          />
+  placeholder="Usuário"
+  value={usuario}
+  onChange={(e) => setUsuario(e.target.value)}
+  required
+/>
+<input
+  type="password"
+  placeholder="Senha"
+  value={senha}
+  onChange={(e) => setSenha(e.target.value)}
+  required
+/>
           <button type="submit" className="btn-primary">Entrar</button>
         </form>
       </div>
@@ -185,19 +229,19 @@ export default function App() {
             className={aba === 'agendamentos' ? 'active' : ''}
             onClick={() => setAba('agendamentos')}
           >
-            Agendamentos ({agendamentosAtivos.length})
+            Agendamentos (<span>{agendamentosAtivos.length}</span>)
           </button>
           <button
             className={aba === 'historico' ? 'active' : ''}
             onClick={() => setAba('historico')}
           >
-            Histórico ({agendamentosHistorico.length})
+            Histórico (<span>{agendamentosHistorico.length}</span>)
           </button>
           <button
             className={aba === 'servicos' ? 'active' : ''}
             onClick={() => setAba('servicos')}
           >
-            Catálogo ({servicos.length})
+            Catálogo (<span>{servicos.length}</span>)
           </button>
           <button className="btn-sair" onClick={sair}>Sair</button>
         </nav>
@@ -257,9 +301,17 @@ export default function App() {
                 <option value="DINHEIRO">Dinheiro</option>
               </select>
               <input
-                type="datetime-local"
+                type="text"
+                inputMode="numeric"
+                placeholder="dd/mm/aaaa hh:mm"
+                maxLength={16}
                 value={novoAgendamento.dataHora}
-                onChange={(e) => setNovoAgendamento({ ...novoAgendamento, dataHora: e.target.value })}
+                onChange={(e) =>
+                  setNovoAgendamento({
+                    ...novoAgendamento,
+                    dataHora: aplicarMascaraDataHora(e.target.value),
+                  })
+                }
                 required
               />
             </div>
@@ -283,6 +335,7 @@ export default function App() {
                     <strong>{a.servicoNome}</strong> • R$ {Number(a.valorCobrado).toFixed(2)} • {a.formaPagamento}
                   </p>
                   <p className="muted">
+                    {a.clienteTelefone ? `Tel: ${a.clienteTelefone} • ` : ''}
                     {a.dataHora ? new Date(a.dataHora).toLocaleString('pt-BR') : ''}
                     {a.observacoes ? ` • Obs: ${a.observacoes}` : ''}
                   </p>
@@ -318,11 +371,18 @@ export default function App() {
             <strong>R$ {totalFaturado.toFixed(2)}</strong>
           </div>
 
-          {agendamentosHistorico.length === 0 && (
-            <div className="card muted">Nenhum serviço finalizado ou cancelado ainda.</div>
+          <input
+            type="text"
+            placeholder="Pesquisar por cliente, telefone, placa, veículo, serviço ou status..."
+            value={buscaHistorico}
+            onChange={(e) => setBuscaHistorico(e.target.value)}
+          />
+
+          {historicoFiltrado.length === 0 && (
+            <div className="card muted">Nenhum registro encontrado no histórico.</div>
           )}
 
-          {agendamentosHistorico.map((a) => (
+          {historicoFiltrado.map((a) => (
             <div key={a.id} className="card item">
               <div className="item-info">
                 <h3>{a.clienteNome} — {a.veiculoModelo} ({a.veiculoPlaca})</h3>
@@ -330,6 +390,7 @@ export default function App() {
                   <strong>{a.servicoNome}</strong> • R$ {Number(a.valorCobrado).toFixed(2)} • {a.formaPagamento}
                 </p>
                 <p className="muted">
+                  {a.clienteTelefone ? `Tel: ${a.clienteTelefone} • ` : ''}
                   {a.dataHora ? new Date(a.dataHora).toLocaleString('pt-BR') : ''}
                   {a.observacoes ? ` • Obs: ${a.observacoes}` : ''}
                 </p>
